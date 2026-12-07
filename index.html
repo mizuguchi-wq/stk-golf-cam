@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<!-- Made by STK -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="author" content="STK">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>位置合わせ｜Swing &amp; Track AI</title>
+<style>
+/* Made by STK — Swing & Track AI の「位置合わせ」だけのページ。データは持たず、どこにも送らない */
+:root{--blue:#0080CB;--blue-d:#006BA8;--deep:#004A7A;--bg:#F1F4F7;--line:#D5DAE0;--text:#16202A;--sub:#5E6A75;--red-d:#C4000F;--red-l:#FDEDEE}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,"Hiragino Sans","Hiragino Kaku Gothic ProN","BIZ UDPGothic","Meiryo",sans-serif;font-size:16px;line-height:1.6;-webkit-text-size-adjust:100%}
+header{background:var(--deep);color:#fff;padding:calc(env(safe-area-inset-top,0px) + 14px) 16px 14px}
+header h1{margin:0;font-size:22px;font-weight:800}
+header p{margin:2px 0 0;font-size:14px;opacity:.9}
+main{padding:12px 12px calc(env(safe-area-inset-bottom,0px) + 24px);max-width:640px;margin:0 auto}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#E3E8ED;border-radius:12px;padding:3px}
+.seg button{min-height:48px;border:0;border-radius:10px;background:none;font-size:16px;color:var(--text)}
+.seg button.on{background:#fff;font-weight:800}
+.camwrap{position:relative;margin-top:12px;background:#000;border-radius:2px;overflow:hidden;min-height:200px}
+.camwrap video{display:block;width:100%;height:auto}
+.camwrap canvas{position:absolute;left:0;top:0;width:100%;pointer-events:none}
+.camph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;text-align:center;color:#fff;font-size:15px}
+.stat{margin:10px 0 0;padding:10px 12px;border-radius:2px;background:#fff;font-weight:700;font-size:16px}
+.stat.ok{background:#E5F4E4;color:#157A45}
+.stat.ng{background:var(--red-l);color:var(--red-d)}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:56px;margin-top:12px;border:0;border-radius:12px;background:var(--blue-d);color:#fff;font-size:17px;font-weight:800}
+.btn.sub{background:#fff;color:var(--blue-d);border:2px solid var(--blue-d)}
+.card{margin-top:12px;background:#fff;border-radius:12px;padding:14px 16px}
+.card h2{margin:0 0 6px;font-size:17px}
+.card p,.card li{margin:0;font-size:15px;color:var(--text)}
+.card ol{margin:0;padding-left:1.3em}
+.card li+li{margin-top:6px}
+.small{font-size:13px;color:var(--sub);margin-top:14px;text-align:center}
+.hide{display:none}
+</style>
+</head>
+<body>
+<header><h1>位置合わせ</h1><p>Swing &amp; Track AI の「動画で測る」の準備に使います</p></header>
+<main>
+  <div class="seg" id="seg"><button data-v="face">正面から</button><button data-v="top">真上から</button></div>
+  <div class="camwrap" id="camwrap"><video id="camv" playsinline muted></video><canvas id="camc"></canvas><div class="camph" id="camph">下のボタンを押すとカメラが起動します。</div></div>
+  <p class="stat" id="stat">カメラはまだ起動していません。</p>
+  <button class="btn" id="start">カメラを起動する</button>
+  <button class="btn sub hide" id="stop">カメラを止める</button>
+  <div class="card" id="how"></div>
+  <div class="card hide" id="ngcard"><h2>カメラを使えなかったとき</h2><ol>
+    <li>iPhone：「設定」→（「アプリ」→）「Safari」→「カメラ」を「確認」か「許可」にします。または、アドレスバーの「ぁあ」（または「aA」）→「Webサイトの設定」→「カメラ」を「許可」にします。</li>
+    <li>Android：アドレスバーの左のマーク →「権限」→「カメラ」を許可します。</li>
+    <li>直したら、このページを開き直して「カメラを起動する」を押します。</li></ol></div>
+  <div class="card"><h2>位置が決まったら</h2><ol>
+    <li>このページを閉じ、スマホは動かさずにカメラのアプリを開きます。</li>
+    <li>「スロー」（1秒に120コマか240コマ）で、打つところを撮ります。</li>
+    <li>Swing &amp; Track AI に戻り、「スロー動画を選んで測る」から撮った動画を選びます。</li></ol></div>
+  <p class="small">このページは、カメラの映像をこの端末の中で見るだけです。映像や写真は保存せず、どこにも送りません。<span id="ver"></span></p>
+</main>
+<script>
+class UserError extends Error {}
+/* Made by STK — 動画で速度を測る（Ver0.24）
+   スロー撮影の動画から、インパクト前後のクラブヘッドとボールを1コマずつ追い、
+   「動いた距離 ÷ かかった時間」でクラブ速度とボール速度を出す。AIは使わない。
+   長さの基準：止まっているボールの直径（規則で 42.67mm 以上）。時間の基準：撮影したときの1秒あたりのコマ数。 */
+
+const SPD = {};
+SPD.BALL_MM = 42.67;
+
+/* ---------- 動画ファイルから、1秒あたりのコマ数を読む ----------
+   fileFps：ファイルの中の並び（stts）。captureFps：Android のスロー撮影が残す com.android.capture.fps。
+   iPhone のスロー撮影は、ファイルの中も 240コマ／秒 のまま入っていることが多い（未検証）。 */
+SPD.readFps = function (buf) {
+  const dv = new DataView(buf); const u8 = new Uint8Array(buf); const out = { fileFps: null, captureFps: null };
+  const type = o => String.fromCharCode(u8[o + 4], u8[o + 5], u8[o + 6], u8[o + 7]);
+  const boxes = (start, end, cb) => { let o = start; while (o + 8 <= end) { let sz = dv.getUint32(o); let hd = 8; if (sz === 1) { sz = Number(dv.getBigUint64(o + 8)); hd = 16; } else if (sz === 0) sz = end - o; if (sz < 8 || o + sz > end) break; cb(type(o), o + hd, o + sz, o); o += sz; } };
+  const CONT = ['moov', 'trak', 'mdia', 'minf', 'stbl', 'udta', 'edts'];
+  let vide = false, ts = 0;
+  const walk = (s, e) => boxes(s, e, (t, b, en) => {
+    if (t === 'trak') { vide = false; ts = 0; walk(b, en); return; }
+    if (CONT.includes(t)) return walk(b, en);
+    if (t === 'mdhd') { const v = u8[b]; ts = v === 1 ? dv.getUint32(b + 20) : dv.getUint32(b + 12); }
+    if (t === 'hdlr' && type(b + 4) === 'vide') vide = true;
+    if (t === 'stts' && vide && ts && !out.fileFps) { const n = dv.getUint32(b + 4); let best = 0, bd = 0; for (let i = 0; i < Math.min(n, 50); i++) { const c = dv.getUint32(b + 8 + i * 8), d = dv.getUint32(b + 12 + i * 8); if (c > best) { best = c; bd = d; } } if (bd) out.fileFps = Math.round(ts / bd * 100) / 100; }
+    if (t === 'meta') { // keys と ilst（Android）
+      const keys = []; let ilst = null;
+      boxes(b, en, (t2, b2, e2) => { if (t2 === 'keys') { const n = dv.getUint32(b2 + 4); let o = b2 + 8; for (let i = 0; i < n && o < e2; i++) { const ks = dv.getUint32(o); keys.push(String.fromCharCode(...u8.subarray(o + 8, o + ks))); o += ks; } } if (t2 === 'ilst') ilst = [b2, e2]; });
+      const ki = keys.indexOf('com.android.capture.fps');
+      if (ki >= 0 && ilst) boxes(ilst[0], ilst[1], (t3, b3, e3, o3) => { if (dv.getUint32(o3 + 4) !== ki + 1) return; boxes(b3, e3, (t4, b4) => { if (t4 !== 'data') return; const ty = dv.getUint32(b4) & 0xFFFFFF; out.captureFps = ty === 23 ? Math.round(dv.getFloat32(b4 + 8) * 100) / 100 : ty === 22 || ty === 21 ? dv.getUint32(b4 + 8) : null; }); });
+    }
+  });
+  try { boxes(0, buf.byteLength, (t, b, e) => { if (t === 'moov') walk(b, e); }); } catch (e) { /* 読めない形式は null のまま */ }
+  return out;
+};
+/* 時間の基準：1コマが何秒か（realFps）。ファイルが 100コマ／秒 以上ならそのまま、Android のスロー撮影は撮影時のコマ数 */
+SPD.realFpsOf = i => i.fileFps >= 100 ? i.fileFps : i.captureFps >= 100 ? i.captureFps : null;
+
+/* ---------- 画像の小さな道具 ---------- */
+const isWhite = (d, i) => { const r = d[i], g = d[i + 1], b = d[i + 2]; const mx = Math.max(r, g, b), mn = Math.min(r, g, b); return mn > 170 && mx - mn < 50; };
+const lum = (d, i) => (d[i] * 3 + d[i + 1] * 6 + d[i + 2]) / 10;
+/* 連結した塊（4近傍）。mask は Uint8Array(w*h)。面積・外接枠・重心を返す */
+SPD.components = function (mask, w, h, minArea) {
+  const lab = new Int32Array(w * h); const out = []; const st = new Int32Array(w * h); let id = 0;
+  for (let p = 0; p < w * h; p++) {
+    if (!mask[p] || lab[p]) continue;
+    id++; let top = 0; st[top++] = p; lab[p] = id; let n = 0, sx = 0, sy = 0, x0 = w, y0 = h, x1 = 0, y1 = 0;
+    while (top) { const q = st[--top]; const x = q % w, y = (q - x) / w; n++; sx += x; sy += y; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (x > 0 && mask[q - 1] && !lab[q - 1]) { lab[q - 1] = id; st[top++] = q - 1; } if (x < w - 1 && mask[q + 1] && !lab[q + 1]) { lab[q + 1] = id; st[top++] = q + 1; }
+      if (y > 0 && mask[q - w] && !lab[q - w]) { lab[q - w] = id; st[top++] = q - w; } if (y < h - 1 && mask[q + w] && !lab[q + w]) { lab[q + w] = id; st[top++] = q + w; } }
+    if (n >= (minArea || 1)) out.push({ n, cx: sx / n, cy: sy / n, x0, y0, x1, y1, w: x1 - x0 + 1, h: y1 - y0 + 1 });
+  }
+  return out.sort((a, b) => b.n - a.n);
+};
+/* 細い線（シャフト）を消す：縮めてから広げる（正方形 k×k を行と列に分けて計算） */
+SPD.open = function (m, w, h, k) {
+  const r = Math.floor(k / 2); const t = new Uint8Array(w * h), u = new Uint8Array(w * h);
+  const pass = (src, dst, horiz, isMin) => {
+    const L = horiz ? w : h, M = horiz ? h : w;
+    for (let a = 0; a < M; a++) { const idx = j => horiz ? a * w + j : j * w + a;
+      if (isMin) { // r 以上連続している中心だけ残す
+        const v = new Uint8Array(L); for (let j = 0; j < L; j++) v[j] = src[idx(j)];
+        const pre = new Int32Array(L + 1); for (let j = 0; j < L; j++) pre[j + 1] = pre[j] + v[j];
+        for (let j = 0; j < L; j++) { const lo = Math.max(0, j - r), hi = Math.min(L - 1, j + r); dst[idx(j)] = pre[hi + 1] - pre[lo] === hi - lo + 1 && j - r >= 0 && j + r < L ? 1 : 0; }
+      } else {
+        const v = new Uint8Array(L); for (let j = 0; j < L; j++) v[j] = src[idx(j)];
+        const pre = new Int32Array(L + 1); for (let j = 0; j < L; j++) pre[j + 1] = pre[j] + v[j];
+        for (let j = 0; j < L; j++) { const lo = Math.max(0, j - r), hi = Math.min(L - 1, j + r); dst[idx(j)] = pre[hi + 1] - pre[lo] > 0 ? 1 : 0; }
+      }
+    }
+  };
+  pass(m, t, true, true); pass(t, u, false, true); pass(u, t, true, false); pass(t, u, false, false);
+  return u;
+};
+/* 止まっているボールを探す。guide：ボールがあるはずの位置（画面に対する割合）。見つからなければ null */
+SPD.findBall = function (img, guide) {
+  const { data: d, width: w, height: h } = img; const m = new Uint8Array(w * h);
+  for (let p = 0, i = 0; p < w * h; p++, i += 4) m[p] = isWhite(d, i) ? 1 : 0;
+  const cs = SPD.components(m, w, h, 20).filter(c => c.w >= 8 && c.w <= w * 0.3 && c.h <= c.w * 1.6 && c.h >= c.w * 0.6 && c.n >= 0.5 * c.w * Math.min(c.w, c.h));
+  if (!cs.length) return null;
+  /* 周りが芝やマットの緑か（手袋・シャツ・看板と見分けるため）。緑の割合 0〜1 */
+  const greenAround = c2 => { const r0 = c2.w * 0.75, r1 = c2.w * 1.3; let gN = 0, n = 0;
+    for (let k = 0; k < 48; k++) { const a = k / 48 * Math.PI * 2; for (const rr of [r0, r1]) { const x = Math.round(c2.cx + Math.cos(a) * rr), y = Math.round(c2.cy + Math.sin(a) * rr); if (x < 0 || y < 0 || x >= w || y >= h) continue; const i = (y * w + x) * 4; n++; if (d[i + 1] > d[i] + 12 && d[i + 1] > d[i + 2] + 12) gN++; } }
+    return n ? gN / n : 0; };
+  const gx = guide.x * w, gy = guide.y * h;
+  const scored = cs.map(c2 => ({ c: c2, g: greenAround(c2), s: Math.hypot(c2.cx - gx, c2.cy - gy) / w - c2.w / w * 2 }));
+  const onGrass = scored.filter(o => o.g >= 0.5); // 芝・マットの上のものを優先する。なければすべてから選ぶ
+  const c = (onGrass.length ? onGrass : scored).sort((a, b) => a.s - b.s)[0].c;
+  /* 直径：ボールの中心を通る横の明るさから、明るさが半分になる幅を測る（影と台を含めないため横で測る） */
+  const y = Math.round(c.cy), x0 = Math.max(0, Math.round(c.x0 - c.w)), x1 = Math.min(w - 1, Math.round(c.x1 + c.w));
+  const row = []; for (let x = x0; x <= x1; x++) row.push(lum(d, (y * w + x) * 4));
+  const edge = row.slice(0, 4).concat(row.slice(-4)).sort((a, b) => a - b); const bgv = edge[4], pk = Math.max(...row), half = (bgv + pk) / 2;
+  const idx = row.map((v, i) => v > half ? i : -1).filter(i => i >= 0);
+  const D = idx.length ? idx[idx.length - 1] - idx[0] + 1 : c.w;
+  return { x: c.cx, y: c.cy, D, r: D / 2 };
+};
+/* ボールがまだ元の位置にあるか（中心が明るく、周りより明るい） */
+SPD.ballThere = function (img, b) {
+  const { data: d, width: w } = img; let inS = 0, inN = 0;
+  const r = Math.max(2, b.r * 0.45);
+  for (let y = Math.round(b.y - r); y <= b.y + r; y++) for (let x = Math.round(b.x - r); x <= b.x + r; x++) { if ((x - b.x) ** 2 + (y - b.y) ** 2 > r * r) continue; inS += lum(d, (y * w + x) * 4); inN++; }
+  return inN && inS / inN > 150;
+};
+
+/* ---------- 動画から測る ----------
+   video：読み込んだ <video>。info：readFps の結果。view：'face'（正面）| 'top'（真上）。hand：'R'|'L' */
+SPD.analyze = async function (video, info, view, hand, onProgress) {
+  const fileFps = info.fileFps || 30; const realFps = SPD.realFpsOf(info);
+  const N = Math.floor(video.duration * fileFps);
+  const vw = video.videoWidth, vh = video.videoHeight; const s = Math.min(1, 1920 / Math.max(vw, vh));
+  const W = Math.round(vw * s), H = Math.round(vh * s);
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d', { willReadFrequently: true });
+  const cache = new Map();
+  const seekTo = t => new Promise((res, rej) => { if (Math.abs(video.currentTime - t) < 1e-4) return res(); const to = setTimeout(() => rej(new UserError('動画を読み進められませんでした。')), 8000); video.addEventListener('seeked', function f() { clearTimeout(to); video.removeEventListener('seeked', f); res(); }); video.currentTime = t; });
+  const frame = async (n, rect) => {
+    n = Math.max(0, Math.min(N - 1, n)); const key = n + (rect ? ':' + rect.join(',') : '');
+    if (cache.has(key)) return cache.get(key);
+    await seekTo((n + 0.5) / fileFps); g.drawImage(video, 0, 0, W, H);
+    const im = rect ? g.getImageData(rect[0], rect[1], rect[2], rect[3]) : g.getImageData(0, 0, W, H);
+    if (cache.size > 60) cache.delete(cache.keys().next().value);
+    cache.set(key, im); return im;
+  };
+  /* 1. 止まっているボール（構えた頃の場面） */
+  const guide = view === 'top' ? { x: 0.5, y: 0.5 } : { x: 0.5, y: 0.66 };
+  let ball = null, f0 = 0; // ball は探し直すと置き換わる
+  for (const r of [0.12, 0.05, 0.25, 0.4]) { f0 = Math.floor(N * r); ball = SPD.findBall(await frame(f0), guide); if (ball) break; }
+  if (!ball) throw new UserError('止まっているボールを見つけられませんでした。ボールが画面の中ほどに大きく写るように撮ってください。');
+  onProgress && onProgress(0.15);
+  /* 2. インパクト：ボールが元の位置から消える最初のコマ（粗く探してから1コマずつ） */
+  let patch;
+  const setPatch = () => { patch = [Math.max(0, Math.round(ball.x - ball.D)), Math.max(0, Math.round(ball.y - ball.D)), Math.round(ball.D * 2), Math.round(ball.D * 2)]; }; setPatch();
+  const there = async n => { const im = await frame(n, patch); return SPD.ballThere(im, { x: ball.x - patch[0], y: ball.y - patch[1], r: ball.r }); };
+  /* ボールが少しずれた（置き直した・スマホが少し動いた）ときは、近くで探し直す */
+  const refind = async n => { const R = Math.round(ball.D * 3); const rc = [Math.max(0, Math.round(ball.x - R)), Math.max(0, Math.round(ball.y - R)), Math.min(W, Math.round(ball.x + R)) - Math.max(0, Math.round(ball.x - R)), Math.min(H, Math.round(ball.y + R)) - Math.max(0, Math.round(ball.y - R))];
+    const im = await frame(n, rc); const b2 = SPD.findBall(im, { x: (ball.x - rc[0]) / rc[2], y: (ball.y - rc[1]) / rc[3] });
+    if (!b2 || Math.abs(b2.D - ball.D) > ball.D * 0.35) return false;
+    const nx = b2.x + rc[0], ny = b2.y + rc[1]; if (Math.hypot(nx - ball.x, ny - ball.y) > ball.D * 2.5) return false;
+    ball = { x: nx, y: ny, D: b2.D, r: b2.D / 2 }; setPatch(); return true; };
+  const step = Math.max(2, Math.round(fileFps / 15)); let A = -1;
+  for (let n = f0; n < N; n += step) {
+    if (!(await there(n)) && !(await refind(n)) && !(await there(Math.min(N - 1, n + step)))) { let k = Math.max(f0, n - step); while (k < n && await there(k)) k++; A = k; break; }
+    onProgress && onProgress(0.15 + 0.5 * (n - f0) / Math.max(1, N - f0));
+  }
+  if (A < 0) throw new UserError('ボールを打った場面を見つけられませんでした。ボールを打つところまで入った動画を選んでください。');
+  /* 3. 周りの範囲と、背景（打ったあと、クラブが通り過ぎたコマ） */
+  const D = ball.D; const ext = view === 'top' ? [18, 18, 18, 18] : [20, 12, 20, 4]; // 左・上・右・下（ボールの直径の何個分）
+  const rx0 = Math.max(0, Math.round(ball.x - ext[0] * D)), ry0 = Math.max(0, Math.round(ball.y - ext[1] * D));
+  const rx1 = Math.min(W, Math.round(ball.x + ext[2] * D)), ry1 = Math.min(H, Math.round(ball.y + ext[3] * D));
+  const rect = [rx0, ry0, rx1 - rx0, ry1 - ry0]; const rw = rect[2], rh = rect[3];
+  const fps = realFps || fileFps; const bgN = Math.min(N - 1, A + Math.max(8, Math.round(0.17 * fps))); // 1コマ＝撮影の1コマ
+  const bg = (await frame(bgN, rect)).data; const pre = (await frame(Math.max(0, A - Math.round(0.4 * fps)), rect)).data;
+  const bx = ball.x - rx0, by = ball.y - ry0;
+  const k = Math.max(3, Math.min(15, Math.round(D * 0.28)));
+  const maskOf = (im, raw) => { const d = im.data, m = new Uint8Array(rw * rh);
+    for (let p = 0, i = 0; p < rw * rh; p++, i += 4) { const df = Math.abs(d[i] - bg[i]) + Math.abs(d[i + 1] - bg[i + 1]) + Math.abs(d[i + 2] - bg[i + 2]); const df2 = Math.abs(d[i] - pre[i]) + Math.abs(d[i + 1] - pre[i + 1]) + Math.abs(d[i + 2] - pre[i + 2]);
+      const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]); m[p] = df > 90 && df2 > 60 && mx > 140 && mx - mn < 70 ? 1 : 0; }
+    return raw ? m : SPD.open(m, rw, rh, k); };
+  onProgress && onProgress(0.7);
+  /* 4. インパクト前のヘッド（止まっているボールの所は除く） */
+  const ballA = Math.PI * D * D / 4; const heads = [];
+  for (let n = A - 6; n < A; n++) {
+    const cs = SPD.components(maskOf(await frame(n, rect)), rw, rh, ballA * 0.3).filter(c => Math.hypot(c.cx - bx, c.cy - by) > D * 0.8);
+    const hc = view === 'face' ? cs.slice().sort((p1, p2) => p2.y1 - p1.y1)[0] : cs[0]; // 正面は、いちばん下にある塊がヘッド（シャフトの先）
+    if (hc) heads.push({ n, x: hc.cx, y: hc.cy, c: hc });
+  }
+  const speedsPx = []; for (let i = 1; i < heads.length; i++) if (heads[i].n - heads[i - 1].n === 1) speedsPx.push(Math.hypot(heads[i].x - heads[i - 1].x, heads[i].y - heads[i - 1].y));
+  const last = speedsPx.slice(-3).sort((a, b) => a - b); const headPx = last.length ? last[Math.floor(last.length / 2)] : null;
+  const dir = heads.length >= 2 ? Math.sign(heads[heads.length - 1].x - heads[0].x) || (hand === 'L' ? -1 : 1) : (hand === 'L' ? -1 : 1); // 目標の向き（画面の左右）
+  /* 5. インパクト後のボール：塊の形ではなく「真ん中が明るく、周りが暗い、ボールの大きさの点」を探す
+     （シャフトはぶれて太く写り、ボールとつながることがあるため）。1つ目は飛び出す向きの扇形の中、2つ目からは予想した位置の近く */
+  const ringN = 24; const rIn = Math.max(2, D * 0.38), rO0 = D * 0.95, rO1 = D * 1.3;
+  const scoreAt = (im, x, y) => { const d = im.data; let s1 = 0, n1 = 0, s2 = 0, n2 = 0, sat = 0;
+    for (let yy = Math.round(y - rIn); yy <= y + rIn; yy++) for (let xx = Math.round(x - rIn); xx <= x + rIn; xx++) { if (xx < 0 || yy < 0 || xx >= rw || yy >= rh || (xx - x) ** 2 + (yy - y) ** 2 > rIn * rIn) continue; const i = (yy * rw + xx) * 4; s1 += lum(d, i); sat += Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]); n1++; }
+    for (let k2 = 0; k2 < ringN; k2++) { const a = k2 / ringN * Math.PI * 2; for (const rr of [rO0, rO1]) { const xx = Math.round(x + Math.cos(a) * rr), yy = Math.round(y + Math.sin(a) * rr); if (xx < 0 || yy < 0 || xx >= rw || yy >= rh) continue; s2 += lum(d, (yy * rw + xx) * 4); n2++; } }
+    if (!n1 || !n2) return -1e9; const c = s1 / n1; if (c < 150 || sat / n1 > 70) return -1e9; return c - s2 / n2; };
+  const searchMax = (im, pts) => { let best = null; for (const [x, y] of pts) { const v = scoreAt(im, x, y); if (!best || v > best.v) best = { x, y, v }; } return best && best.v > 45 ? best : null; };
+  const stepS = Math.max(1, Math.round(D / 6)); const balls = []; let vx = null, vy = null;
+  const hp = headPx || D * 4; // 1コマでボールが進みそうな長さの目安
+  for (let n = A; n <= A + 8; n++) {
+    const im = await frame(n, rect); const pts = [];
+    if (!balls.length) { // 扇形：正面は目標側の上向き -10〜60度、真上は画面の上向き ±40度
+      const n0 = n - A + 1; const rMax = Math.min(hp * 2.0 * n0, Math.max(rw, rh));
+      for (let r = D * 0.7; r <= rMax; r += stepS) for (let a = -40; a <= 60; a += Math.max(1, stepS / r * 57.3)) {
+        if (view === 'face' && a < -10) continue; if (view === 'top' && a > 40) continue;
+        const rad = a * Math.PI / 180; const x = view === 'top' ? bx + Math.sin(rad) * r : bx + dir * Math.cos(rad) * r; const y = view === 'top' ? by - Math.cos(rad) * r : by - Math.sin(rad) * r;
+        pts.push([x, y]); }
+    } else { const l = balls[balls.length - 1]; const gap = n - l.n; const ex = [l.x + (vx || 0) * gap, l.y + (vy || 0) * gap]; const R = Math.max(D * 1.2, Math.hypot(vx, vy) * 0.5);
+      for (let y = ex[1] - R; y <= ex[1] + R; y += stepS) for (let x = ex[0] - R; x <= ex[0] + R; x += stepS) if (vx != null || (x - l.x) * dir > 0 || view === 'top') pts.push([x, y]); }
+    const b = searchMax(im, pts);
+    if (!b) { if (balls.length >= 3) break; continue; }
+    if (balls.length) { const l = balls[balls.length - 1]; vx = (b.x - l.x) / (n - l.n); vy = (b.y - l.y) / (n - l.n); }
+    else { vx = (b.x - bx) / (n - A + 1); vy = (b.y - by) / (n - A + 1); } // 1つ目：止まっていた位置からの動きで、次の位置を予想する
+    balls.push({ n, x: b.x, y: b.y, v: Math.round(b.v) });
+  }
+  SPD.dbgBalls = balls.map(b => [b.n, Math.round(b.x + rx0), Math.round(b.y + ry0), b.v]); let ballPx = null, bvx = 0, bvy = 0;
+  if (balls.length >= 3) { // 直線にあてはめて、1コマあたりの移動を出す
+    const nn = balls.map(b => b.n), mx = nn.reduce((a, b) => a + b) / nn.length;
+    const fit = key => { const my = balls.reduce((a, b) => a + b[key], 0) / balls.length; let sxy = 0, sxx = 0; balls.forEach(b => { sxy += (b.n - mx) * (b[key] - my); sxx += (b.n - mx) ** 2; }); return sxy / sxx; };
+    bvx = fit('x'); bvy = fit('y'); ballPx = Math.hypot(bvx, bvy);
+  }
+  onProgress && onProgress(0.9);
+  /* 6. 重ね写し（インパクトの6コマ前から6コマ後まで、動いたところだけ重ねる） */
+  const base = await frame(A - 6, rect); const comp = new ImageData(new Uint8ClampedArray(base.data), rw, rh);
+  for (let n = A - 5; n <= A + 6; n++) { const im = await frame(n, rect); const m = maskOf(im, true); for (let p = 0; p < rw * rh; p++) if (m[p]) { const i = p * 4; comp.data[i] = im.data[i]; comp.data[i + 1] = im.data[i + 1]; comp.data[i + 2] = im.data[i + 2]; } }
+  const oc = document.createElement('canvas'); oc.width = rw; oc.height = rh; oc.getContext('2d').putImageData(comp, 0, 0);
+  const sc = Math.min(1, 720 / rw); const tc = document.createElement('canvas'); tc.width = Math.round(rw * sc); tc.height = Math.round(rh * sc);
+  const tg = tc.getContext('2d'); tg.drawImage(oc, 0, 0, tc.width, tc.height);
+  const dot = (x, y, col) => { tg.beginPath(); tg.arc(x * sc, y * sc, Math.max(3, D * sc * 0.18), 0, Math.PI * 2); tg.fillStyle = col; tg.fill(); tg.lineWidth = 1.5; tg.strokeStyle = '#fff'; tg.stroke(); };
+  heads.filter(h2 => h2.n >= A - 4).forEach(h2 => dot(h2.x, h2.y, '#E50112')); balls.forEach(b => dot(b.x, b.y, '#0080CB'));
+  const img = tc.toDataURL('image/jpeg', 0.78);
+  /* 7. 長さと時間で、速さにする */
+  const mmPx = SPD.BALL_MM / D;
+  const res = { view, fileFps, captureFps: info.captureFps || null, realFps, ballPx: Math.round(D * 10) / 10, mmPx, headPx, ballPxF: ballPx, impactFrame: A, img, nHead: heads.length, nBall: balls.length, err: Math.round(100 / D) };
+  if (view === 'face' && ballPx) res.launch = Math.round(Math.atan2(-bvy, bvx * dir) * 180 / Math.PI * 10) / 10;
+  if (view === 'top' && ballPx) { const a = Math.atan2(bvx, -bvy) * 180 / Math.PI; res.side = Math.round(a * 10) / 10; } // 画面の上が目標方向。正は右
+  return res;
+};
+/* 1コマの時間を変えたとき（撮影の設定を手で選び直したとき）にも使えるよう、速さはここで出す */
+SPD.speeds = function (r, fps) {
+  const k = r.mmPx / 1000 * fps; const club = r.headPx ? Math.round(r.headPx * k * 10) / 10 : null; const ball = r.ballPxF ? Math.round(r.ballPxF * k * 10) / 10 : null;
+  return { club, ball, smash: club && ball ? Math.round(ball / club * 100) / 100 : null };
+};
+
+/* ---------- カメラで位置を合わせる（ガイドを重ねて表示する。撮影はカメラのアプリのスローで行う） ----------
+   GASの画面の中では、iPhoneがカメラの映像の使用を断ることがある（確認の表示も出ない）。そのときは写真1枚で位置を確かめる */
+SPD.cam = { stream: null, timer: 0 };
+SPD.GUIDE = view => view === 'top' ? { x: 0.5, y: 0.5 } : { x: 0.5, y: 0.66 };
+/* 押した操作の中でカメラを求める（iPhoneは、押した直後でないと確認を出さないことがあるため） */
+SPD.requestCam = async function () {
+  SPD.stopCam();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { const e = new Error('nomedia'); e.name = 'NoMedia'; throw e; }
+  SPD.cam.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  return SPD.cam.stream;
+};
+/* 目印（円と線）と、見つけたボールを描く。src：映像か写真、sw×sh：ボールを探すときの大きさ */
+SPD.drawGuide = function (canvasEl, src, w, h, view, work) {
+  const cw = canvasEl.clientWidth || 320, ch = Math.round(cw * h / w); canvasEl.width = cw; canvasEl.height = ch; canvasEl.style.height = ch + 'px';
+  const g = canvasEl.getContext('2d'); g.clearRect(0, 0, cw, ch);
+  const gp = SPD.GUIDE(view); const R = cw * 0.0225; // 目安：ボールの直径が画面の幅の約4.5%（横に約1mが写る。ヘッドとボールを前後4コマずつ追える広さ）
+  g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,.95)'; g.setLineDash([6, 5]);
+  if (view === 'top') { g.beginPath(); g.moveTo(cw / 2, ch * 0.08); g.lineTo(cw / 2, ch * 0.92); g.stroke(); g.setLineDash([]); g.beginPath(); g.moveTo(cw / 2, ch * 0.08); g.lineTo(cw / 2 - 9, ch * 0.08 + 14); g.moveTo(cw / 2, ch * 0.08); g.lineTo(cw / 2 + 9, ch * 0.08 + 14); g.stroke(); }
+  else { g.beginPath(); g.moveTo(cw * 0.06, gp.y * ch + R); g.lineTo(cw * 0.94, gp.y * ch + R); g.stroke(); g.setLineDash([]); }
+  g.beginPath(); g.arc(gp.x * cw, gp.y * ch, R, 0, Math.PI * 2); g.stroke();
+  const sw = 480, sh = Math.round(sw * h / w); work.width = sw; work.height = sh; const wg = work.getContext('2d', { willReadFrequently: true }); wg.drawImage(src, 0, 0, sw, sh);
+  const b = SPD.findBall(wg.getImageData(0, 0, sw, sh), gp);
+  if (!b) return null;
+  const k = cw / sw; const ok = Math.hypot(b.x / sw - gp.x, b.y / sh - gp.y) < 0.08;
+  g.setLineDash([]); g.lineWidth = 3; g.strokeStyle = ok ? '#1E9E5A' : '#F4C27C'; g.beginPath(); g.arc(b.x * k, b.y * k, Math.max(6, b.r * k * 1.4), 0, Math.PI * 2); g.stroke();
+  return { ok, rel: b.D / sw };
+};
+SPD.startCam = async function (videoEl, canvasEl, view, onBall) {
+  const st = SPD.cam.stream || await SPD.requestCam();
+  videoEl.srcObject = st; videoEl.muted = true; videoEl.setAttribute('playsinline', ''); await videoEl.play();
+  const work = document.createElement('canvas');
+  const draw = () => { if (!SPD.cam.stream || !videoEl.videoWidth) return; onBall && onBall(SPD.drawGuide(canvasEl, videoEl, videoEl.videoWidth, videoEl.videoHeight, view, work)); };
+  clearInterval(SPD.cam.timer); SPD.cam.timer = setInterval(draw, 400); draw();
+};
+/* 写真1枚で位置を確かめる（カメラの映像が使えないとき）。imgEl を下に敷いて、canvasEl に目印を描く */
+SPD.checkPhoto = function (imgEl, canvasEl, view) { return SPD.drawGuide(canvasEl, imgEl, imgEl.naturalWidth, imgEl.naturalHeight, view, document.createElement('canvas')); };
+SPD.stopCam = function () { clearInterval(SPD.cam.timer); if (SPD.cam.stream) SPD.cam.stream.getTracks().forEach(t => t.stop()); SPD.cam.stream = null; };
+
+</script>
+<script>
+/* Made by STK — 位置合わせページの動き */
+const PAGE_VER = 'Ver0.1';
+document.getElementById('ver').textContent = ' ' + PAGE_VER;
+const $ = s => document.querySelector(s);
+const HOW = {
+  face: '<h2>正面から撮るとき</h2><p>スマホをボールの1〜2m手前、地面から30〜50cmの高さに置きます。点線の円にボールを入れ、横の点線を地面に合わせます。ボールが画面の幅の4〜5%に写るまで近づけます。</p>',
+  top: '<h2>真上から撮るとき</h2><p>ボールの真上にスマホを向けます（三脚の腕などを使います）。点線の円にボールを入れ、矢印を目標の方向に合わせます。</p>'
+};
+let view = new URLSearchParams(location.search).get('v') === 'top' ? 'top' : 'face';
+const setView = v => { view = v; document.querySelectorAll('#seg button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); $('#how').innerHTML = HOW[v]; if (SPD.cam.stream) start(); };
+const stat = (cls, txt) => { const e = $('#stat'); e.className = 'stat ' + cls; e.textContent = txt; };
+const onBall = b => {
+  if (!b) return stat('ng', 'ボールが見つかりません。点線の円の中に入れてください。');
+  if (!b.ok) return stat('ng', 'ボールを点線の円の中に入れてください。');
+  const pct = Math.round(b.rel * 1000) / 10;
+  if (b.rel < 0.035) return stat('ng', `ボールが小さく写っています（画面の幅の${pct}%）。スマホをもう少し近づけてください（目安は4〜5%）。`);
+  stat('ok', `良い位置です（ボールは画面の幅の${pct}%）。`);
+};
+async function start() {
+  try {
+    stat('', 'カメラを準備しています…');
+    await SPD.startCam($('#camv'), $('#camc'), view, onBall);
+    $('#camph').classList.add('hide'); $('#ngcard').classList.add('hide'); $('#start').classList.add('hide'); $('#stop').classList.remove('hide');
+  } catch (e) {
+    SPD.stopCam();
+    const n = e && e.name || '';
+    stat('ng', n === 'NotAllowedError' ? 'カメラの使用が許可されませんでした。下の手順で許可してください。' : n === 'NotFoundError' ? 'カメラが見つかりません。' : n === 'NotReadableError' ? 'ほかのアプリがカメラを使っています。閉じてからもう一度押してください。' : 'カメラを使えませんでした。（' + (n || '不明') + '）');
+    $('#ngcard').classList.remove('hide');
+  }
+}
+function stop() { SPD.stopCam(); $('#camph').classList.remove('hide'); $('#start').classList.remove('hide'); $('#stop').classList.add('hide'); stat('', 'カメラを止めました。'); }
+document.querySelectorAll('#seg button').forEach(b => b.addEventListener('click', () => setView(b.dataset.v)));
+$('#start').addEventListener('click', start); $('#stop').addEventListener('click', stop);
+document.addEventListener('visibilitychange', () => { if (document.hidden && SPD.cam.stream) stop(); });
+setView(view);
+</script>
+</body>
+</html>
